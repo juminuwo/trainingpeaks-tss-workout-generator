@@ -1,0 +1,21 @@
+# TrainingPeaks Workout Suggestion Tool Requirements
+
+# Core functionality uses only Python standard library modules:
+# - csv (for parsing CSV files)
+# - datetime and timedelta (for date calculations)
+# - os and sys (for file operations and system interaction)
+# - typing (for type hints)
+# - dataclasses (for workout templates)
+# - enum (for activity types)
+# - unittest (for testing)
+
+# Required for .FIT file generation:
+fit-tool>=0.9.13        # For creating FIT workout files
+fitparse>=1.2.0         # For reading/parsing FIT files (optional, for validation)
+
+# Dependencies installed with fit-tool:
+# - bitstruct>=8.11.1
+# - openpyxl>=2.5.12
+
+# For development and testing:
+# pytest>=7.0.0  # Optional: if you prefer pytest over unittest

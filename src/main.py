@@ -1,5 +1,6 @@
 import os
 import sys
+from datetime import datetime, timedelta
 from parser import parse_workouts
 from workout_generator import clean_workouts, calculate_total_tss, suggest_workout
 from fit_generator import create_fit_workout_file
@@ -20,11 +21,28 @@ if __name__ == "__main__":
     file_path = os.path.join(project_root, "data", "workouts.csv")
     
     try:
+        # Check if file exists
+        if not os.path.exists(file_path):
+            raise FileNotFoundError
+
+        # Check if file is less than 24 hours old
+        file_modified_time = datetime.fromtimestamp(os.path.getmtime(file_path))
+        current_time = datetime.now()
+        time_difference = current_time - file_modified_time
+
+        if time_difference > timedelta(hours=24):
+            print(f"❌ Workout data file is more than 24 hours old (created: {file_modified_time.strftime('%Y-%m-%d %H:%M')})")
+            print("📅 Please export fresh workout data from TrainingPeaks")
+            print("🔗 Export your workouts from: https://app.trainingpeaks.com/#calendar")
+            print("💡 Save the export as 'data/workouts.csv' and run this tool again")
+            sys.exit(1)
+
         workouts = parse_workouts(file_path)
         cleaned_workouts = clean_workouts(workouts)
     except FileNotFoundError:
         print(f"❌ Error: Could not find workout data file at: {file_path}")
         print("📁 Please ensure your TrainingPeaks CSV export is saved as 'data/workouts.csv'")
+        print("🔗 Export your workouts from: https://app.trainingpeaks.com/#calendar")
         sys.exit(1)
     except (ValueError, PermissionError) as e:
         print(f"❌ Error loading workout data: {e}")

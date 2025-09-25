@@ -22,8 +22,16 @@ def create_zwo_workout_file(workout: Dict, output_filename: str = None) -> str:
         Path to the created ZWO file
     """
     if output_filename is None:
-        # Generate filename based on workout name and date
-        safe_name = workout['name'].replace(' ', '_').replace('/', '_')
+        # Try to get the actual template name, fallback to workout name
+        from enhanced_workout_generator import get_workout_template_info
+        try:
+            template_info = get_workout_template_info(workout)
+            template_name = template_info.get('template_name', workout['name'])
+        except:
+            template_name = workout['name']
+
+        # Generate filename based on template name and date
+        safe_name = template_name.replace(' ', '_').replace('/', '_')
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         output_filename = f"{safe_name}_{timestamp}.zwo"
 
@@ -48,7 +56,13 @@ def create_zwo_workout_file(workout: Dict, output_filename: str = None) -> str:
     author.text = "TrainingPeaks Auto Generator"
 
     name = ET.SubElement(root, "name")
-    name.text = workout['name']
+    # Use the template name for consistency with filename
+    try:
+        from enhanced_workout_generator import get_workout_template_info
+        template_info = get_workout_template_info(workout)
+        name.text = template_info.get('template_name', workout['name'])
+    except:
+        name.text = workout['name']
 
     description = ET.SubElement(root, "description")
     context = workout['training_context']
@@ -323,7 +337,15 @@ def get_zwo_preview(workout: Dict) -> str:
         sport_type = "bike"
 
     preview_lines = []
-    preview_lines.append(f"ZWO Preview - {workout['name']}")
+    # Use the template name for consistency
+    try:
+        from enhanced_workout_generator import get_workout_template_info
+        template_info = get_workout_template_info(workout)
+        display_name = template_info.get('template_name', workout['name'])
+    except:
+        display_name = workout['name']
+
+    preview_lines.append(f"ZWO Preview - {display_name}")
     preview_lines.append(f"Sport: {sport_type}")
     preview_lines.append(f"Total Duration: {sum(s.duration_seconds for s in workout_steps) // 60} minutes")
     preview_lines.append("")

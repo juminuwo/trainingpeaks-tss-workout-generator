@@ -128,9 +128,19 @@ def create_enhanced_workout_steps(workout: Dict) -> List[EnhancedWorkoutStep]:
     if context.get('needs_recovery', False) or recent_tss > 450:
         training_phase = WorkoutPhase.RECOVERY
 
+    # Override phase for specific alternative types to ensure proper template selection
+    workout_type = workout.get('alternative_type')
+    if workout_type == 'endurance':
+        training_phase = WorkoutPhase.BASE  # Endurance templates are in BASE phase
+    elif workout_type == 'recovery':
+        training_phase = WorkoutPhase.RECOVERY
+
     # Get workout type and details
     workout_name = workout.get('name', '')
-    workout_type = map_workout_name_to_type(workout_name)
+    # Check for alternative_type first (set by generate_alternative_suggestions)
+    workout_type = workout.get('alternative_type')
+    if not workout_type:
+        workout_type = map_workout_name_to_type(workout_name)
     duration_minutes = workout.get('duration_minutes', 60)
     activity_type = workout.get('activity_type', 'cycling')
 
@@ -420,8 +430,18 @@ def get_workout_template_info(workout: Dict) -> Dict:
     if context.get('needs_recovery', False) or recent_tss > 450:
         training_phase = WorkoutPhase.RECOVERY
 
+    # Override phase for specific alternative types to ensure proper template selection
+    workout_type_alt = workout.get('alternative_type')
+    if workout_type_alt == 'endurance':
+        training_phase = WorkoutPhase.BASE  # Endurance templates are in BASE phase
+    elif workout_type_alt == 'recovery':
+        training_phase = WorkoutPhase.RECOVERY
+
     workout_name = workout.get('name', '')
-    workout_type = map_workout_name_to_type(workout_name)
+    # Check for alternative_type first (set by generate_alternative_suggestions)
+    workout_type = workout.get('alternative_type')
+    if not workout_type:
+        workout_type = map_workout_name_to_type(workout_name)
     duration_minutes = workout.get('duration_minutes', 60)
     activity_type = workout.get('activity_type', 'cycling')
 

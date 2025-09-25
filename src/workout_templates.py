@@ -381,18 +381,52 @@ def get_workout_template(workout_type: str, phase: WorkoutPhase, duration_minute
 
     # Find best match based on workout type and duration
     best_match = None
-    for template in templates:
-        # Check if workout type matches category
-        if workout_type in template.category or any(tag in workout_type for tag in template.tags):
-            # Check if duration fits
-            if template.duration_range[0] <= duration_minutes <= template.duration_range[1]:
-                best_match = template
-                break
+    best_score = -1
 
-        # Fallback: if no exact match, find closest duration match in same phase
-        if (not best_match and
-            template.duration_range[0] <= duration_minutes * 1.2 and  # Allow 20% flexibility
-            template.duration_range[1] >= duration_minutes * 0.8):
+    for template in templates:
+        # Calculate match score (higher is better)
+        score = 0
+
+        # Check if workout type matches category (highest priority)
+        if workout_type in template.category:
+            score += 100  # Category match is most important
+        elif workout_type == template.category:
+            score += 200  # Exact category match is best
+        elif any(tag == workout_type for tag in template.tags):
+            score += 80   # Exact tag match is very good
+        elif any(tag in workout_type for tag in template.tags):
+            score += 40   # Partial tag match is okay
+
+        # Bonus for specific workout types matching their intended categories
+        if workout_type == "intervals" and template.category == "vo2max":
+            score += 50  # VO2 max is more specific for intervals than tempo
+        elif workout_type == "vo2max" and template.category == "vo2max":
+            score += 100 # Direct VO2 max match
+        elif workout_type == "tempo" and template.category == "tempo":
+            score += 100 # Direct tempo match
+        elif workout_type == "threshold" and template.category == "threshold":
+            score += 100 # Direct threshold match
+        elif workout_type == "anaerobic" and template.category == "anaerobic":
+            score += 100 # Direct anaerobic match
+
+        # Check if duration fits (required for consideration)
+        duration_fits = template.duration_range[0] <= duration_minutes <= template.duration_range[1]
+        if duration_fits:
+            score += 10  # Duration match bonus
+        elif (template.duration_range[0] <= duration_minutes * 1.2 and  # Allow 20% flexibility
+              template.duration_range[1] >= duration_minutes * 0.8):
+            score += 5   # Flexible duration match gets less bonus
+        else:
+            # For interval workouts (VO2 Max, anaerobic), be more flexible with duration
+            # Allow the template to be adapted rather than rejecting it completely
+            if workout_type in ["intervals", "vo2max", "anaerobic"] and template.category in ["vo2max", "anaerobic"]:
+                score += 1  # Low score but still considered for adaptation
+            else:
+                score = 0    # No duration match means this template is not suitable
+
+        # Update best match if this template scores higher
+        if score > best_score and score > 0:
+            best_score = score
             best_match = template
 
     if best_match:
@@ -403,6 +437,153 @@ def get_workout_template(workout_type: str, phase: WorkoutPhase, duration_minute
         return adapt_template_duration(templates[0], duration_minutes)
 
     return None
+
+
+def _adapt_vo2max_workout(template: WorkoutTemplate, target_seconds: int) -> List[WorkoutSegment]:
+    """
+    Special adaptation logic for VO2 Max workouts to maintain optimal interval durations.
+
+    VO2 Max intervals should stay within 2-5 minutes, ideally around 3.5 minutes.
+    For longer workouts, add more intervals rather than making them longer.
+
+    Args:
+        template: Original VO2 Max workout template
+        target_seconds: Target workout duration in seconds
+
+    Returns:
+        List of adapted workout segments
+    """
+    # Target interval duration (3.5 minutes = 210 seconds)
+    OPTIMAL_VO2_INTERVAL_SECONDS = 210  # 3.5 minutes
+    MIN_VO2_INTERVAL_SECONDS = 120      # 2 minutes
+    MAX_VO2_INTERVAL_SECONDS = 300      # 5 minutes
+
+    # Separate VO2 intervals from other segments
+    vo2_intervals = []
+    non_vo2_segments = []
+
+    for segment in template.segments:
+        if segment.intensity_zone == IntensityZone.VO2MAX:
+            vo2_intervals.append(segment)
+        else:
+            non_vo2_segments.append(segment)
+
+    if not vo2_intervals:
+        # If no VO2 intervals found, fall back to proportional scaling
+        scale_factor = target_seconds / sum(seg.duration_seconds for seg in template.segments)
+        return [WorkoutSegment(
+            seg.name,
+            int(seg.duration_seconds * scale_factor),
+            seg.intensity_zone,
+            seg.power_low,
+            seg.power_high,
+            seg.description,
+            seg.cadence_guidance
+        ) for seg in template.segments]
+
+    # Calculate fixed time for non-VO2 segments (warmup, cooldown, recoveries)
+    fixed_time = sum(seg.duration_seconds for seg in non_vo2_segments)
+
+    # Calculate available time for VO2 intervals
+    available_vo2_time = target_seconds - fixed_time
+
+    # Determine optimal number of intervals based on available time
+    # Each interval needs recovery time too (use equal recovery to work ratio)
+    original_vo2_count = len(vo2_intervals)
+    original_vo2_time = sum(seg.duration_seconds for seg in vo2_intervals)
+
+    # Estimate how many intervals we can fit
+    # Assumption: each VO2 interval is paired with roughly equal recovery time
+    estimated_intervals = max(1, int(available_vo2_time / (OPTIMAL_VO2_INTERVAL_SECONDS * 2)))
+
+    # Limit to reasonable range (3-8 intervals for most workouts)
+    num_intervals = max(3, min(8, estimated_intervals))
+
+    # Calculate actual interval duration
+    # Reserve some time for recoveries between intervals (equal to interval time is optimal)
+    recovery_time_per_interval = OPTIMAL_VO2_INTERVAL_SECONDS  # Recovery should match interval duration
+    total_recovery_time = recovery_time_per_interval * (num_intervals - 1)  # No recovery after last interval
+
+    actual_vo2_time = available_vo2_time - total_recovery_time
+    interval_duration = max(MIN_VO2_INTERVAL_SECONDS,
+                           min(MAX_VO2_INTERVAL_SECONDS,
+                               int(actual_vo2_time / num_intervals)))
+
+    # Special rule: if there are 5 or more intervals, cap each interval at 3 minutes
+    if num_intervals >= 5:
+        interval_duration = min(interval_duration, 180)  # 3 minutes = 180 seconds
+
+    # If interval would be too short, reduce number of intervals
+    if interval_duration < MIN_VO2_INTERVAL_SECONDS and num_intervals > 3:
+        num_intervals = max(3, num_intervals - 1)
+        total_recovery_time = recovery_time_per_interval * (num_intervals - 1)
+        actual_vo2_time = available_vo2_time - total_recovery_time
+        interval_duration = max(MIN_VO2_INTERVAL_SECONDS,
+                               min(MAX_VO2_INTERVAL_SECONDS,
+                                   int(actual_vo2_time / num_intervals)))
+
+    # Adjust recovery time to match interval duration for better work/rest ratio
+    # For 5+ intervals with 3-minute cap, use shorter recoveries to fit more intervals
+    if num_intervals >= 5 and interval_duration <= 180:
+        recovery_time_per_interval = min(interval_duration, 180)  # Match interval duration, max 3 minutes
+    else:
+        recovery_time_per_interval = min(interval_duration, 240)  # Cap at 4 minutes for fewer intervals
+    total_recovery_time = recovery_time_per_interval * (num_intervals - 1)
+
+    # Recalculate total time for accurate scaling
+    total_vo2_section_time = num_intervals * interval_duration + total_recovery_time
+
+    # Scale non-VO2 segments proportionally if needed to fit exact target duration
+    scale_factor = (target_seconds - total_vo2_section_time) / fixed_time
+
+    adapted_segments = []
+    vo2_intervals_added = False
+
+    # Build the workout structure
+    for segment in template.segments:
+        if segment.intensity_zone == IntensityZone.VO2MAX and not vo2_intervals_added:
+            # Replace all VO2 intervals with our optimized set
+            # Add the intervals with recoveries between them
+            for i in range(num_intervals):
+                # Add VO2 interval
+                power_variation = i * 2  # Slight power variation across intervals
+                adapted_segments.append(WorkoutSegment(
+                    f"VO2 Max {i + 1}",
+                    interval_duration,
+                    IntensityZone.VO2MAX,
+                    max(108, 112 - power_variation),
+                    min(120, 118 + power_variation),
+                    f"VO2 Max interval {i + 1}",
+                    segment.cadence_guidance
+                ))
+
+                # Add recovery between intervals (except after the last one)
+                if i < num_intervals - 1:
+                    adapted_segments.append(WorkoutSegment(
+                        "Recovery",
+                        recovery_time_per_interval,
+                        IntensityZone.ENDURANCE,
+                        55, 65,
+                        "Easy recovery between intervals"
+                    ))
+
+            vo2_intervals_added = True
+
+        elif segment.intensity_zone != IntensityZone.VO2MAX:
+            # Keep non-VO2 segments, scaling them if needed
+            scaled_duration = int(segment.duration_seconds * scale_factor)
+            adapted_segments.append(WorkoutSegment(
+                segment.name,
+                scaled_duration,
+                segment.intensity_zone,
+                segment.power_low,
+                segment.power_high,
+                segment.description,
+                segment.cadence_guidance
+            ))
+        # Skip original VO2 intervals after we've added our optimized set
+
+    return adapted_segments
 
 
 def adapt_template_duration(template: WorkoutTemplate, target_duration: int) -> WorkoutTemplate:
@@ -447,20 +628,25 @@ def adapt_template_duration(template: WorkoutTemplate, target_duration: int) -> 
         else:
             adapted_segments.append(segment)
 
-    # If no main segment exists, proportionally scale all segments
+    # If no main segment exists, handle scaling carefully for VO2 Max workouts
     if main_segment_index == -1:
-        scale_factor = target_seconds / total_fixed_time
-        adapted_segments = []
-        for segment in template.segments:
-            adapted_segments.append(WorkoutSegment(
-                segment.name,
-                int(segment.duration_seconds * scale_factor),
-                segment.intensity_zone,
-                segment.power_low,
-                segment.power_high,
-                segment.description,
-                segment.cadence_guidance
-            ))
+        # Special handling for VO2 Max workouts to keep intervals in optimal range (2-5 minutes)
+        if template.category == "vo2max" and any(seg.intensity_zone == IntensityZone.VO2MAX for seg in template.segments):
+            adapted_segments = _adapt_vo2max_workout(template, target_seconds)
+        else:
+            # For other workouts, proportionally scale all segments
+            scale_factor = target_seconds / total_fixed_time
+            adapted_segments = []
+            for segment in template.segments:
+                adapted_segments.append(WorkoutSegment(
+                    segment.name,
+                    int(segment.duration_seconds * scale_factor),
+                    segment.intensity_zone,
+                    segment.power_low,
+                    segment.power_high,
+                    segment.description,
+                    segment.cadence_guidance
+                ))
 
     # Create new template with adapted segments
     return WorkoutTemplate(
